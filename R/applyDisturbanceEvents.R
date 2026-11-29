@@ -38,7 +38,13 @@
 #' distinct values). The new groups' rows carry all `cohortData` columns. All
 #' other pixels keep their pixel group. A pixel left with no cohorts gets pixel
 #' group `0L`. `cohortData` rows of pixel
-#' groups that no longer occur on the map are dropped. Events on pixels with
+#' groups that no longer occur on the map are dropped. With `regroup = TRUE`,
+#' pixel groups with identical cohorts are then merged into the smallest pixel
+#' group number among them (see [mergeIdenticalPixelGroups()]). Regrouping
+#' runs only in calls that change at least one pixel: a call that changes
+#' nothing (for example a year with no events) returns `cohortData` and
+#' `pixelGroupMap` identical to the inputs, even if they contain identical
+#' groups. Call [mergeIdenticalPixelGroups()] directly to tidy an existing map. Events on pixels with
 #' pixel group `NA` or `0` (no cohorts) are ignored.
 #'
 #' If `B` is integer (as in some LandR versions), each event applies its
@@ -51,8 +57,8 @@
 #' `cohortData` may have any extra columns, including `pixelIndex`; they are
 #' kept as cohort attributes and do not affect which pixels are hit (events
 #' locate pixels through `pixelGroupMap`). The column names `.dtPix` and
-#' `.dtCid` are reserved for internal use. `speciesCode` may be character or
-#' factor; `age` must hold whole numbers.
+#' `.dtCid` are reserved for internal use, and column names must be unique.
+#' `speciesCode` may be character or factor; `age` must hold whole numbers.
 #'
 #' @param cohortData A `data.table` (or `data.frame`) with at least the columns
 #'   `pixelGroup`, `ecoregionGroup`, `speciesCode`, `age` and `B`. Other
@@ -66,8 +72,11 @@
 #' @param severityStep `NA` (exact) or a step in `(0, 1]`; see [stepSeverity()].
 #' @param minB Cohorts left with less biomass than this (same units as `B`,
 #'   g/m2) are removed. Default `1`.
-#' @param regroup Logical. Accepted for the interface; currently ignored. It
-#'   will control merging the new pixel groups with existing identical ones.
+#' @param regroup Logical. If `TRUE` (default) and some pixel's cohorts
+#'   changed, pixel groups with identical cohorts are then merged with
+#'   [mergeIdenticalPixelGroups()] (default `columns`, i.e. the whole cohort
+#'   state), so a changed pixel joins an existing group with the same cohorts.
+#'   If `FALSE`, new groups are never merged with existing ones.
 #' @return A list with `cohortData` (a new `data.table`), `pixelGroupMap` (a
 #'   `SpatRaster` with the same geometry as the input) and `applied` (a
 #'   `data.table` with the columns and classes of
@@ -99,6 +108,7 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
   miss <- setdiff(needCD, names(cohortData))
   if (length(miss))
     stop("cohortData is missing column(s): ", paste(miss, collapse = ", "), call. = FALSE)
+  .stopDupNames(cohortData)
   # working columns added to the pixel x cohort table
   wk <- c(".dtPix", ".dtCid")
   clash <- intersect(wk, names(cohortData))
@@ -236,16 +246,7 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
     pgCols <- intersect(LandR::columnsForPixelGroups(), names(cohortData))
     grpCols <- c(pgCols, setdiff(names(cohortData), c("pixelGroup", pgCols)))
     gpNames <- paste0("g", seq_along(grpCols))
-    codes <- lapply(grpCols, function(nm) {
-      x <- cdCh[[nm]]
-      # match() on a list coerces (list(1L, "1") would match), so list
-      # elements are keyed on the hex of their binary serialization, which is
-      # exact for all types (ASCII serialization rounds doubles)
-      if (is.list(x))
-        x <- vapply(x, function(e)
-          paste(as.character(serialize(e, NULL, ascii = FALSE, xdr = TRUE)), collapse = ""), "")
-      match(x, unique(x))
-    })
+    codes <- .encodeColumns(cdCh, grpCols)
     names(codes) <- gpNames
     ord <- do.call(order, c(list(cdCh$.dtPix), unname(codes)))
     cdCh <- cdCh[ord]
@@ -267,6 +268,14 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
   gone <- oldPG[!oldPG %in% newVals]
   keepOld <- which(!cohortData$pixelGroup %in% gone)
   outCD <- data.table::rbindlist(list(cohortData[keepOld], newRows), use.names = TRUE)
+
+  if (regroup) {
+    # outCD is already a new table, so no copy is needed
+    mrg <- .mergeIdentical(outCD, newVals, setdiff(names(outCD), "pixelGroup"),
+                           copy = FALSE)
+    outCD <- mrg$cohortData
+    newVals <- mrg$vals
+  }
 
   list(cohortData = outCD,
        pixelGroupMap = terra::setValues(pixelGroupMap, newVals),

@@ -33,8 +33,11 @@ cells of \code{pixelGroupMap}.}
 \item{minB}{Cohorts left with less biomass than this (same units as \code{B},
 g/m2) are removed. Default \code{1}.}
 
-\item{regroup}{Logical. Accepted for the interface; currently ignored. It
-will control merging the new pixel groups with existing identical ones.}
+\item{regroup}{Logical. If \code{TRUE} (default) and some pixel's cohorts
+changed, pixel groups with identical cohorts are then merged with
+\code{\link[=mergeIdenticalPixelGroups]{mergeIdenticalPixelGroups()}} (default \code{columns}, i.e. the whole cohort
+state), so a changed pixel joins an existing group with the same cohorts.
+If \code{FALSE}, new groups are never merged with existing ones.}
 }
 \value{
 A list with \code{cohortData} (a new \code{data.table}), \code{pixelGroupMap} (a
@@ -85,7 +88,13 @@ is passed to \code{\link[LandR:generatePixelGroups]{LandR::generatePixelGroups()
 distinct values). The new groups' rows carry all \code{cohortData} columns. All
 other pixels keep their pixel group. A pixel left with no cohorts gets pixel
 group \code{0L}. \code{cohortData} rows of pixel
-groups that no longer occur on the map are dropped. Events on pixels with
+groups that no longer occur on the map are dropped. With \code{regroup = TRUE},
+pixel groups with identical cohorts are then merged into the smallest pixel
+group number among them (see \code{\link[=mergeIdenticalPixelGroups]{mergeIdenticalPixelGroups()}}). Regrouping
+runs only in calls that change at least one pixel: a call that changes
+nothing (for example a year with no events) returns \code{cohortData} and
+\code{pixelGroupMap} identical to the inputs, even if they contain identical
+groups. Call \code{\link[=mergeIdenticalPixelGroups]{mergeIdenticalPixelGroups()}} directly to tidy an existing map. Events on pixels with
 pixel group \code{NA} or \code{0} (no cohorts) are ignored.
 
 If \code{B} is integer (as in some LandR versions), each event applies its
@@ -98,8 +107,8 @@ nothing is rounded.
 \code{cohortData} may have any extra columns, including \code{pixelIndex}; they are
 kept as cohort attributes and do not affect which pixels are hit (events
 locate pixels through \code{pixelGroupMap}). The column names \code{.dtPix} and
-\code{.dtCid} are reserved for internal use. \code{speciesCode} may be character or
-factor; \code{age} must hold whole numbers.
+\code{.dtCid} are reserved for internal use, and column names must be unique.
+\code{speciesCode} may be character or factor; \code{age} must hold whole numbers.
 }
 \examples{
 if (requireNamespace("terra", quietly = TRUE)) {
