@@ -1,0 +1,286 @@
+#' Apply this year's planned disturbance events to cohorts
+#'
+#' Applies the planned rows of a disturbance table to a LandR-style
+#' `cohortData` and `pixelGroupMap`, removing a fraction of the biomass of each
+#' matching cohort (partial within-cohort disturbance), and returns the applied
+#' rows that record what happened.
+#'
+#' Only rows of `events` with `year == currentTime` and `stage == "planned"`
+#' are used. An event matches the cohorts on its `pixelIndex` whose
+#' `speciesCode` equals the event's (`NA` matches all species) and whose `age`
+#' is within `ageMin` to `ageMax` (`NA` means no limit). Each event removes the
+#' fraction `stepSeverity(severity, severityStep)` of the biomass a matching
+#' cohort has when the event is applied. Events are applied in row order, so
+#' several events on one cohort compound: the fraction remaining is the product
+#' of the fractions each event leaves. `severityBasis = "area"` is converted
+#' to cohort effects by removing the same fraction from each matching cohort,
+#' as for `"biomass"`.
+#'
+#' A match whose effective (stepped) severity is 0 removes nothing: it is not
+#' a hit, gives no applied row and does not change the pixel's group.
+#'
+#' A cohort left with `B < minB` by an event is removed (the comparison uses
+#' the biomass before any integer rounding, and also removes a cohort whose
+#' rounded biomass is below `minB`); that event's applied row records
+#' `severity = 1` and `removedB` equal to all the cohort's biomass before that
+#' event, and later events find no cohort to hit. A cohort that
+#' already has `B < minB` is therefore removed by any event with severity
+#' above 0 that hits it.
+#'
+#' Only the pixels with an event are expanded to pixel level. Pixels whose
+#' cohorts changed get new pixel groups from [LandR::generatePixelGroups()],
+#' numbered above the current maximum. Changed pixels share a new group only
+#' if their whole cohort state is identical: the grouping columns are
+#' [LandR::columnsForPixelGroups()] plus every other `cohortData` column except
+#' `pixelGroup`, list columns included, for example `prevMortality`. Values
+#' are compared exactly, list elements by their binary serialized form (each column
+#' is passed to [LandR::generatePixelGroups()] as integer codes of its
+#' distinct values). The new groups' rows carry all `cohortData` columns. All
+#' other pixels keep their pixel group. A pixel left with no cohorts gets pixel
+#' group `0L`. `cohortData` rows of pixel
+#' groups that no longer occur on the map are dropped. Events on pixels with
+#' pixel group `NA` or `0` (no cohorts) are ignored.
+#'
+#' If `B` is integer (as in some LandR versions), each event applies its
+#' fraction to the stored biomass left by the previous event on that cohort,
+#' and the result is rounded to the nearest integer, so `B` stays integer and
+#' each applied row's `removedB` is exactly the change in the stored `B`
+#' (e.g. `B = 10` and two events of 0.14: 10, 9, 8). If `B` is double,
+#' nothing is rounded.
+#'
+#' `cohortData` may have any extra columns, including `pixelIndex`; they are
+#' kept as cohort attributes and do not affect which pixels are hit (events
+#' locate pixels through `pixelGroupMap`). The column names `.dtPix` and
+#' `.dtCid` are reserved for internal use. `speciesCode` may be character or
+#' factor; `age` must hold whole numbers.
+#'
+#' @param cohortData A `data.table` (or `data.frame`) with at least the columns
+#'   `pixelGroup`, `ecoregionGroup`, `speciesCode`, `age` and `B`. Other
+#'   columns are kept (see Details). It is not modified.
+#' @param pixelGroupMap A single-layer `SpatRaster` of pixel groups. It is not
+#'   modified.
+#' @param events A planned disturbance table (see [disturbanceTableColumns()]);
+#'   validated with [validateDisturbanceTable()]. `pixelIndex` values must be
+#'   cells of `pixelGroupMap`.
+#' @param currentTime The current simulation year (a single number).
+#' @param severityStep `NA` (exact) or a step in `(0, 1]`; see [stepSeverity()].
+#' @param minB Cohorts left with less biomass than this (same units as `B`,
+#'   g/m2) are removed. Default `1`.
+#' @param regroup Logical. Accepted for the interface; currently ignored. It
+#'   will control merging the new pixel groups with existing identical ones.
+#' @return A list with `cohortData` (a new `data.table`), `pixelGroupMap` (a
+#'   `SpatRaster` with the same geometry as the input) and `applied` (a
+#'   `data.table` with the columns and classes of
+#'   `disturbanceTableColumns("applied")`, one row per event row and cohort
+#'   actually hit (effective severity above 0), in event row order, with
+#'   `stage = "applied"`, the cohort's `speciesCode` and `age` (age before
+#'   growth), `severity` the effective fraction removed, and `removedB` the biomass removed).
+#' @examples
+#' if (requireNamespace("terra", quietly = TRUE)) {
+#'   pixelGroupMap <- terra::rast(nrows = 2, ncols = 2, vals = c(1L, 1L, 2L, 2L))
+#'   cohortData <- data.table::data.table(pixelGroup = c(1L, 2L),
+#'     ecoregionGroup = factor("1_01"), speciesCode = "Pinu_con",
+#'     age = c(60L, 100L), B = c(6000L, 9000L))
+#'   events <- data.table::data.table(year = 1L, pixelIndex = 1L,
+#'     speciesCode = "Pinu_con", ageMin = 40L, ageMax = 120L, severity = 0.3,
+#'     severityBasis = "biomass", type = "thinning", source = "example",
+#'     stage = "planned", prescription = NA_character_)
+#'   out <- applyDisturbanceEvents(cohortData, pixelGroupMap, events,
+#'                                 currentTime = 1L)
+#'   out$applied
+#' }
+#' @export
+applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTime,
+                                   severityStep = NA, minB = 1, regroup = TRUE) {
+  ## ---- checks --------------------------------------------------------------
+  if (!is.data.frame(cohortData))
+    stop("cohortData must be a data.table or data.frame", call. = FALSE)
+  needCD <- c("pixelGroup", "ecoregionGroup", "speciesCode", "age", "B")
+  miss <- setdiff(needCD, names(cohortData))
+  if (length(miss))
+    stop("cohortData is missing column(s): ", paste(miss, collapse = ", "), call. = FALSE)
+  # working columns added to the pixel x cohort table
+  wk <- c(".dtPix", ".dtCid")
+  clash <- intersect(wk, names(cohortData))
+  if (length(clash))
+    stop("cohortData must not have column(s) ", paste(clash, collapse = ", "),
+         " (used internally)", call. = FALSE)
+  if (!inherits(pixelGroupMap, "SpatRaster") || terra::nlyr(pixelGroupMap) != 1L)
+    stop("pixelGroupMap must be a single-layer SpatRaster", call. = FALSE)
+  if (!is.numeric(currentTime) || length(currentTime) != 1L || is.na(currentTime))
+    stop("currentTime must be a single number", call. = FALSE)
+  if (!is.numeric(minB) || length(minB) != 1L || is.na(minB) || minB < 0)
+    stop("minB must be a single non-negative number", call. = FALSE)
+  if (!is.logical(regroup) || length(regroup) != 1L || is.na(regroup))
+    stop("regroup must be TRUE or FALSE", call. = FALSE)
+  stepSeverity(0, severityStep) # validates severityStep
+  events <- validateDisturbanceTable(events, "planned")
+  cohortData <- data.table::as.data.table(cohortData)
+
+  noChange <- function() list(cohortData = data.table::copy(cohortData),
+                              pixelGroupMap = pixelGroupMap,
+                              applied = newDisturbanceTable("applied"))
+
+  # schema columns only, so caller columns cannot shadow local variables
+  ev <- events[events$year == currentTime & events$stage == "planned",
+               names(disturbanceTableColumns("planned")), with = FALSE]
+  if (!nrow(ev)) return(noChange())
+  nc <- terra::ncell(pixelGroupMap)
+  badPix <- is.na(ev$pixelIndex) | ev$pixelIndex < 1L | ev$pixelIndex > nc
+  .stopBad("events pixelIndex must be a cell of pixelGroupMap", badPix)
+
+  ## ---- step severities; drop events that remove nothing --------------------
+  # Locals are never referenced inside a data.table `[`: vectors are computed
+  # outside and passed as bare symbols (looked up in the calling scope), so
+  # caller columns cannot shadow them.
+  data.table::set(ev, j = ".eid", value = seq_len(nrow(ev)))
+  data.table::set(ev, j = ".s", value = as.numeric(stepSeverity(ev$severity, severityStep)))
+  idxEv <- which(ev$.s > 0)
+  ev <- ev[idxEv]
+  if (!nrow(ev)) return(noChange())
+
+  ## ---- expand the event pixels to pixel x cohort ---------------------------
+  pgVals <- as.integer(terra::values(pixelGroupMap, mat = FALSE))
+  data.table::set(ev, j = ".pg", value = pgVals[ev$pixelIndex])
+  idxEv <- which(!is.na(ev$.pg) & ev$.pg != 0L)
+  ev <- ev[idxEv]
+  if (!nrow(ev)) return(noChange())
+  px <- unique(ev[, list(.dtPix = pixelIndex, pixelGroup = .pg)])
+  cdPix <- cohortData[px, on = "pixelGroup", nomatch = NULL, allow.cartesian = TRUE]
+  if (!nrow(cdPix)) return(noChange())
+  data.table::set(cdPix, j = ".dtCid", value = seq_len(nrow(cdPix)))
+
+  ## ---- match events to cohorts ---------------------------------------------
+  # a slim cohort table with schema classes for the applied rows
+  sp <- cdPix$speciesCode
+  if (is.factor(sp)) sp <- as.character(sp)
+  sp <- .checkClass(sp, "character", "cohortData speciesCode")
+  coh <- data.table::data.table(.cid = cdPix$.dtCid, .pix = cdPix$.dtPix, .spc = sp,
+    .age = .checkClass(cdPix$age, "integer", "cohortData age"), .B0 = cdPix$B)
+  evm <- ev[, list(.eid, .pix = pixelIndex, .sp = speciesCode, .amin = ageMin,
+                   .amax = ageMax, .s)]
+  hits <- coh[evm, on = ".pix", nomatch = NULL, allow.cartesian = TRUE]
+  hits <- hits[(is.na(.sp) | .spc == .sp) &
+                 (is.na(.amin) | .age >= .amin) & (is.na(.amax) | .age <= .amax)]
+  if (!nrow(hits)) return(noChange())
+
+  ## ---- apply hits per cohort, in event row order ---------------------------
+  # Vectorised over cohorts, one pass per hit rank (the most events hitting one
+  # cohort). The stored biomass is carried forward from hit to hit.
+  intB <- is.integer(cohortData$B)
+  data.table::setorderv(hits, c(".cid", ".eid"))
+  hits[, .rank := data.table::rowid(.cid)]
+  curB <- as.numeric(cdPix$B)
+  alive <- rep(TRUE, nrow(cdPix))
+  n <- nrow(hits)
+  Bbefore <- Bafter <- rep(NA_real_, n)
+  kill <- keep <- rep(FALSE, n)
+  for (k in seq_len(max(hits$.rank))) {
+    i <- which(hits$.rank == k)
+    cid <- hits$.cid[i]
+    i <- i[alive[cid]]
+    cid <- hits$.cid[i]
+    if (!length(i)) next
+    b0 <- curB[cid]
+    prov <- b0 * (1 - hits$.s[i])
+    b1 <- if (intB) round(prov) else prov
+    kl <- prov < minB | b1 < minB
+    b1[kl] <- 0
+    Bbefore[i] <- b0
+    Bafter[i] <- b1
+    kill[i] <- kl
+    keep[i] <- TRUE
+    curB[cid] <- b1
+    alive[cid[kl]] <- FALSE
+  }
+  data.table::set(hits, j = ".Bbefore", value = Bbefore)
+  data.table::set(hits, j = ".Bafter", value = Bafter)
+  data.table::set(hits, j = ".kill", value = kill)
+  hits <- hits[keep]
+  hits[(.kill), .s := 1]
+  hits[, .removed := .Bbefore - .Bafter]
+
+  ## ---- applied rows ----------------------------------------------------------
+  plannedCols <- names(disturbanceTableColumns("planned"))
+  evCols <- setdiff(plannedCols, c("pixelIndex", "speciesCode", "severity", "stage"))
+  applied <- ev[, c(".eid", evCols), with = FALSE][
+    hits[, list(.eid, .cid, pixelIndex = .pix, speciesCode = .spc, age = .age,
+                severity = .s, removedB = .removed)],
+    on = ".eid"]
+  data.table::setorderv(applied, c(".eid", ".cid"))
+  applied[, `:=`(stage = "applied", .eid = NULL, .cid = NULL)]
+  data.table::setcolorder(applied, names(disturbanceTableColumns("applied")))
+  applied <- validateDisturbanceTable(applied, "applied")
+
+  ## ---- new cohorts and pixel groups for the changed pixels -----------------
+  changed <- hits$.removed > 0 | hits$.kill
+  changedPix <- unique(hits$.pix[changed])
+  if (!length(changedPix))
+    return(list(cohortData = data.table::copy(cohortData), pixelGroupMap = pixelGroupMap,
+                applied = applied))
+  idxCh <- which(cdPix$.dtPix %in% changedPix)
+  cdCh <- cdPix[idxCh]
+  newB <- curB[cdCh$.dtCid]
+  data.table::set(cdCh, j = "B", value = if (intB) as.integer(round(newB)) else newB)
+  idxAlive <- which(alive[cdCh$.dtCid])
+  cdCh <- cdCh[idxAlive]
+
+  newVals <- pgVals
+  newVals[changedPix] <- 0L
+  if (nrow(cdCh)) {
+    # Pixels share a new group only if their whole cohort state is identical:
+    # LandR's grouping columns plus every other cohortData column (list
+    # columns included). generatePixelGroups() pastes values with spaces, so
+    # each column is replaced by an integer code (no separators, no collisions)
+    # in the throwaway table it receives; cdCh keeps the real values.
+    pgCols <- intersect(LandR::columnsForPixelGroups(), names(cohortData))
+    grpCols <- c(pgCols, setdiff(names(cohortData), c("pixelGroup", pgCols)))
+    gpNames <- paste0("g", seq_along(grpCols))
+    codes <- lapply(grpCols, function(nm) {
+      x <- cdCh[[nm]]
+      # match() on a list coerces (list(1L, "1") would match), so list
+      # elements are keyed on the hex of their binary serialization, which is
+      # exact for all types (ASCII serialization rounds doubles)
+      if (is.list(x))
+        x <- vapply(x, function(e)
+          paste(as.character(serialize(e, NULL, ascii = FALSE, xdr = TRUE)), collapse = ""), "")
+      match(x, unique(x))
+    })
+    names(codes) <- gpNames
+    ord <- do.call(order, c(list(cdCh$.dtPix), unname(codes)))
+    cdCh <- cdCh[ord]
+    gp <- data.table::as.data.table(c(list(pixelIndex = cdCh$.dtPix),
+                                      lapply(codes, function(cc) cc[ord])))
+    maxPG <- max(c(cohortData$pixelGroup, pgVals), na.rm = TRUE)
+    data.table::set(cdCh, j = "pixelGroup", value = .generatePixelGroups(gp, maxPG, gpNames))
+    pixPG <- unique(cdCh[, list(.dtPix, pixelGroup)])
+    newVals[pixPG$.dtPix] <- pixPG$pixelGroup
+    firstPix <- cdCh[, list(.dtPix = .dtPix[1L]), by = "pixelGroup"]
+    newRows <- cdCh[firstPix, on = c("pixelGroup", ".dtPix")]
+    data.table::set(newRows, j = wk, value = NULL)
+    data.table::setcolorder(newRows, names(cohortData))
+  } else {
+    newRows <- cohortData[0L]
+  }
+
+  oldPG <- unique(pgVals[changedPix])
+  gone <- oldPG[!oldPG %in% newVals]
+  keepOld <- which(!cohortData$pixelGroup %in% gone)
+  outCD <- data.table::rbindlist(list(cohortData[keepOld], newRows), use.names = TRUE)
+
+  list(cohortData = outCD,
+       pixelGroupMap = terra::setValues(pixelGroupMap, newVals),
+       applied = applied)
+}
+
+# LandR::generatePixelGroups() reads getOption("LandR.assertions") in an if();
+# make sure the option is set while it runs. Its input is modified by
+# reference, so pass a throwaway table.
+.generatePixelGroups <- function(pixelDataTable, maxPixelGroup, columns) {
+  if (is.null(getOption("LandR.assertions"))) {
+    op <- options(LandR.assertions = FALSE)
+    on.exit(options(op), add = TRUE)
+  }
+  LandR::generatePixelGroups(pixelDataTable, maxPixelGroup = maxPixelGroup,
+                             columns = columns)
+}
