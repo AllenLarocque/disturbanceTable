@@ -9,8 +9,8 @@ cbmDisturbanceTypeID(type, severity)
 \arguments{
 \item{type}{Character vector of disturbance table types.}
 
-\item{severity}{Numeric vector of severities in \verb{[0, 1]}.
-\code{type} and \code{severity} are recycled to a common length; one of them must
+\item{severity}{Numeric vector of severities in \verb{[0, 1]}; other non-missing
+values are an error. \code{type} and \code{severity} are recycled to a common length; one of them must
 have length 1 if their lengths differ.}
 }
 \value{

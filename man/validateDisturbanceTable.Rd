@@ -20,8 +20,11 @@ first problem found.
 \description{
 Checks that the required columns for \code{stage} exist (see
 \code{\link[=disturbanceTableColumns]{disturbanceTableColumns()}}), coerces integer-valued numeric columns to
-integer, and checks the values. \code{NA} in \code{speciesCode}, \code{ageMin} and \code{ageMax}
-means "all". Errors name the column and the first offending row.
+integer, and checks the values. Column names must be unique. \code{year} must
+not be \code{NA}, and \code{pixelIndex} must be a positive whole number, not \code{NA}
+(the upper bound is checked against the raster when events are applied).
+\code{NA} in \code{speciesCode}, \code{ageMin} and \code{ageMax} means "all". Errors name the
+column and the first offending row.
 }
 \examples{
 validateDisturbanceTable(newDisturbanceTable("planned"))

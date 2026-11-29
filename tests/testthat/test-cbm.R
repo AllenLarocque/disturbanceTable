@@ -92,13 +92,14 @@ test_that("disturbance_order counts from startOrder within pixel and year", {
                     speciesCode = c("Pinu_con", "Pice_gla", "Pinu_con", "Pinu_con"),
                     age = c(100L, 30L, 60L, 100L), severity = 0.3,
                     type = "thinning", removedB = 100)
-  out <- toCBMDisturbanceEvents(ap, startOrder = 2L)
+  expect_warning(out <- toCBMDisturbanceEvents(ap, startOrder = 2L), "classifier")
   expect_identical(out$year, c(1L, 1L, 1L, 2L))
   expect_identical(out$pixelIndex, c(3L, 9L, 9L, 9L))
   expect_identical(out$speciesCode, c("Pinu_con", "Pice_gla", "Pinu_con", "Pinu_con"))
   expect_identical(out$disturbance_order, c(2L, 2L, 3L, 2L))
   expect_identical(out$name, rep("30% commercial thinning", 4L))
-  expect_identical(toCBMDisturbanceEvents(ap)$disturbance_order, c(0L, 0L, 1L, 0L))
+  expect_warning(out0 <- toCBMDisturbanceEvents(ap), "classifier")
+  expect_identical(out0$disturbance_order, c(0L, 0L, 1L, 0L))
   expect_error(toCBMDisturbanceEvents(ap, startOrder = -1L), "startOrder")
   expect_error(toCBMDisturbanceEvents(ap, startOrder = 1.5), "startOrder")
 })
@@ -109,8 +110,8 @@ test_that("disturbance_order does not overflow the integer range", {
   expect_identical(out$disturbance_order, big)
   ap <- appliedRows(pixelIndex = c(1L, 2L, 2L), age = c(60L, 60L, 30L))
   expect_error(toCBMDisturbanceEvents(ap, startOrder = big), "integer")
-  expect_identical(toCBMDisturbanceEvents(ap, startOrder = big - 1L)$disturbance_order,
-                   c(big - 1L, big - 1L, big))
+  expect_warning(outB <- toCBMDisturbanceEvents(ap, startOrder = big - 1L), "classifier")
+  expect_identical(outB$disturbance_order, c(big - 1L, big - 1L, big))
 })
 
 test_that("collapse takes the type of the largest removedB, first on ties", {
@@ -158,4 +159,32 @@ test_that("the adapter accepts only applied rows", {
   expect_error(toCBMDisturbanceEvents(plannedRows()), "missing column")
   ap <- appliedRows(stage = "planned")
   expect_error(toCBMDisturbanceEvents(ap), "applied")
+})
+
+test_that("cbmDisturbanceTypeID rejects severities outside [0, 1]", {
+  expect_error(cbmDisturbanceTypeID("wildfire", 2), "severity.*\\[0, 1\\]")
+  expect_error(cbmDisturbanceTypeID("thinning", c(0.3, -0.1)), "severity.*row 2")
+  expect_warning(id <- cbmDisturbanceTypeID("thinning", NA_real_), "no CBM type")
+  expect_true(is.na(id))
+})
+
+test_that("several partial rows in one pixel-year warn about the shared classifier", {
+  L <- landscape()
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap,
+                                plannedRows(pixelIndex = 1L, severity = 0.3), 1L)
+  expect_warning(cbm <- toCBMDisturbanceEvents(out$applied),
+                 "1 pixel-year.*growth-curve classifier")
+  expect_identical(nrow(cbm), 2L)
+  expect_identical(cbm$disturbance_order, 0:1)
+  ap <- appliedRows(pixelIndex = c(1L, 1L, 2L, 2L, 3L), age = c(60L, 30L, 60L, 30L, 60L),
+                    speciesCode = c("Pinu_con", "Pice_gla")[c(1, 2, 1, 2, 1)])
+  w <- character(0)
+  withCallingHandlers(toCBMDisturbanceEvents(ap), warning = function(cnd) {
+    w <<- c(w, conditionMessage(cnd)); invokeRestart("muffleWarning")
+  })
+  expect_length(w, 1L)
+  expect_match(w, "^2 pixel-year")
+  # one partial and one stand-replacing row, or partial rows in different pixels: no warning
+  expect_no_warning(toCBMDisturbanceEvents(appliedRows(age = c(60L, 30L), severity = c(0.3, 1))))
+  expect_no_warning(toCBMDisturbanceEvents(appliedRows(pixelIndex = 1:2)))
 })

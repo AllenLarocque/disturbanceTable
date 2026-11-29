@@ -40,7 +40,9 @@ state), so a changed pixel joins an existing group with the same cohorts.
 If \code{FALSE}, new groups are never merged with existing ones.}
 }
 \value{
-A list with \code{cohortData} (a new \code{data.table}), \code{pixelGroupMap} (a
+A list with \code{cohortData} (a new \code{data.table}; a \code{data.frame} input
+comes back as a \code{data.table}, also in a call that changes nothing),
+\code{pixelGroupMap} (a
 \code{SpatRaster} with the same geometry as the input) and \code{applied} (a
 \code{data.table} with the columns and classes of
 \code{disturbanceTableColumns("applied")}, one row per event row and cohort
@@ -71,7 +73,8 @@ a hit, gives no applied row and does not change the pixel's group.
 
 A cohort left with \code{B < minB} by an event is removed (the comparison uses
 the biomass before any integer rounding, and also removes a cohort whose
-rounded biomass is below \code{minB}); that event's applied row records
+rounded biomass is below \code{minB}). A cohort left with no biomass (\code{B} 0) is
+removed too, also when \code{minB = 0}. That event's applied row records
 \code{severity = 1} and \code{removedB} equal to all the cohort's biomass before that
 event, and later events find no cohort to hit. A cohort that
 already has \code{B < minB} is therefore removed by any event with severity
@@ -94,15 +97,30 @@ group number among them (see \code{\link[=mergeIdenticalPixelGroups]{mergeIdenti
 runs only in calls that change at least one pixel: a call that changes
 nothing (for example a year with no events) returns \code{cohortData} and
 \code{pixelGroupMap} identical to the inputs, even if they contain identical
-groups. Call \code{\link[=mergeIdenticalPixelGroups]{mergeIdenticalPixelGroups()}} directly to tidy an existing map. Events on pixels with
-pixel group \code{NA} or \code{0} (no cohorts) are ignored.
+groups. Call \code{\link[=mergeIdenticalPixelGroups]{mergeIdenticalPixelGroups()}} directly to tidy an existing map.
+
+A \code{pixelGroupMap} cell is a pixel group only if its value equals a positive
+whole-number \code{pixelGroup} of \code{cohortData}. Raster values are compared as
+they are, never coerced: other values (\code{NA}, \code{0}, fractional values, values
+beyond the integer range, or numbers with no \code{cohortData} rows) are
+unmatched cells. Events on them are ignored, and they keep their value and
+storage type in the returned map. New pixel group numbers must stay within
+the integer range: if the largest existing pixel group (among
+\code{cohortData$pixelGroup} and whole-number map values up to
+\code{.Machine$integer.max}) plus the number of new groups would exceed it, the
+function stops before returning anything.
 
 If \code{B} is integer (as in some LandR versions), each event applies its
 fraction to the stored biomass left by the previous event on that cohort,
 and the result is rounded to the nearest integer, so \code{B} stays integer and
-each applied row's \code{removedB} is exactly the change in the stored \code{B}
-(e.g. \code{B = 10} and two events of 0.14: 10, 9, 8). If \code{B} is double,
-nothing is rounded.
+each applied row's \code{removedB} is exactly the change in the stored \code{B}.
+The applied row's \code{severity} is then the fraction actually removed by that
+event, \code{removedB} divided by the cohort's \code{B} before it (e.g. \code{B = 10} and
+two events of 0.14: \code{B} 10, 9, 8; severities 0.1 and 1/9). A hit on a
+surviving cohort that removes nothing after rounding (e.g. \code{B = 3} and
+0.15) gives no applied row and changes nothing; a removed cohort keeps
+severity 1. If \code{B} is double, nothing is rounded and \code{severity} is the
+stepped severity.
 
 \code{cohortData} may have any extra columns, including \code{pixelIndex}; they are
 kept as cohort attributes and do not affect which pixels are hit (events

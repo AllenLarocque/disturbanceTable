@@ -10,6 +10,14 @@
   invisible(NULL)
 }
 
+# Duplicated column names make a column ambiguous (dt[[nm]] reads the first).
+.stopDupColumns <- function(x) {
+  dup <- unique(names(x)[duplicated(names(x))])
+  if (length(dup))
+    stop("duplicated column name(s): ", paste(dup, collapse = ", "), call. = FALSE)
+  invisible(NULL)
+}
+
 .checkClass <- function(x, cl, nm) {
   if (is.logical(x) && all(is.na(x)) && cl %in% c("integer", "numeric", "character")) {
     r <- vector(cl, length(x))
@@ -38,8 +46,11 @@
 #'
 #' Checks that the required columns for `stage` exist (see
 #' [disturbanceTableColumns()]), coerces integer-valued numeric columns to
-#' integer, and checks the values. `NA` in `speciesCode`, `ageMin` and `ageMax`
-#' means "all". Errors name the column and the first offending row.
+#' integer, and checks the values. Column names must be unique. `year` must
+#' not be `NA`, and `pixelIndex` must be a positive whole number, not `NA`
+#' (the upper bound is checked against the raster when events are applied).
+#' `NA` in `speciesCode`, `ageMin` and `ageMax` means "all". Errors name the
+#' column and the first offending row.
 #'
 #' @param dt A `data.frame` or `data.table`. Columns that are entirely bare
 #'   `NA` (logical) are taken as `NA` of the schema class.
@@ -54,6 +65,7 @@ validateDisturbanceTable <- function(dt, stage = c("planned", "applied")) {
   stage <- match.arg(stage)
   cols <- disturbanceTableColumns(stage)
   if (!is.data.frame(dt)) stop("dt must be a data.frame or data.table", call. = FALSE)
+  .stopDupColumns(dt)
   miss <- setdiff(names(cols), names(dt))
   if (length(miss))
     stop("missing column(s): ", paste(miss, collapse = ", "), call. = FALSE)
@@ -62,6 +74,9 @@ validateDisturbanceTable <- function(dt, stage = c("planned", "applied")) {
     v <- .checkClass(dt[[nm]], cols[[nm]], nm)
     if (!identical(v, dt[[nm]])) data.table::set(dt, j = nm, value = v)
   }
+  .stopBad("year must not be NA", is.na(dt$year))
+  .stopBad("pixelIndex must be a positive whole number and not NA",
+           is.na(dt$pixelIndex) | dt$pixelIndex < 1L)
   s <- dt$severity
   .stopBad("severity must be in [0, 1]", is.na(s) | s < 0 | s > 1)
   .stopBad('severityBasis must be "biomass" or "area"',
@@ -83,7 +98,7 @@ validateDisturbanceTable <- function(dt, stage = c("planned", "applied")) {
 #' Model-specific columns (for example `provenance_LandR`, `curveID_WS3`) are
 #' allowed in addition.
 #'
-#' Rules: `prescription` values are non-missing and unique; a row with `prescription == "natural"` must exist; `regenDelay` is a
+#' Rules: column names are unique; `prescription` values are non-missing and unique; a row with `prescription == "natural"` must exist; `regenDelay` is a
 #' non-negative whole number; each `speciesMix` element is either empty
 #' (`numeric(0)`, natural regeneration) or a named numeric vector of shares
 #' that are non-negative and sum to 1 (tolerance 1e-6).
@@ -107,6 +122,7 @@ regenPrescriptionsColumns <- function() {
 validateRegenPrescriptions <- function(rp) {
   cols <- regenPrescriptionsColumns()
   if (!is.data.frame(rp)) stop("rp must be a data.frame or data.table", call. = FALSE)
+  .stopDupColumns(rp)
   miss <- setdiff(names(cols), names(rp))
   if (length(miss))
     stop("missing column(s): ", paste(miss, collapse = ", "), call. = FALSE)

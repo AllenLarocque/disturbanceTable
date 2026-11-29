@@ -21,7 +21,8 @@
 #'
 #' A cohort left with `B < minB` by an event is removed (the comparison uses
 #' the biomass before any integer rounding, and also removes a cohort whose
-#' rounded biomass is below `minB`); that event's applied row records
+#' rounded biomass is below `minB`). A cohort left with no biomass (`B` 0) is
+#' removed too, also when `minB = 0`. That event's applied row records
 #' `severity = 1` and `removedB` equal to all the cohort's biomass before that
 #' event, and later events find no cohort to hit. A cohort that
 #' already has `B < minB` is therefore removed by any event with severity
@@ -44,15 +45,30 @@
 #' runs only in calls that change at least one pixel: a call that changes
 #' nothing (for example a year with no events) returns `cohortData` and
 #' `pixelGroupMap` identical to the inputs, even if they contain identical
-#' groups. Call [mergeIdenticalPixelGroups()] directly to tidy an existing map. Events on pixels with
-#' pixel group `NA` or `0` (no cohorts) are ignored.
+#' groups. Call [mergeIdenticalPixelGroups()] directly to tidy an existing map.
+#'
+#' A `pixelGroupMap` cell is a pixel group only if its value equals a positive
+#' whole-number `pixelGroup` of `cohortData`. Raster values are compared as
+#' they are, never coerced: other values (`NA`, `0`, fractional values, values
+#' beyond the integer range, or numbers with no `cohortData` rows) are
+#' unmatched cells. Events on them are ignored, and they keep their value and
+#' storage type in the returned map. New pixel group numbers must stay within
+#' the integer range: if the largest existing pixel group (among
+#' `cohortData$pixelGroup` and whole-number map values up to
+#' `.Machine$integer.max`) plus the number of new groups would exceed it, the
+#' function stops before returning anything.
 #'
 #' If `B` is integer (as in some LandR versions), each event applies its
 #' fraction to the stored biomass left by the previous event on that cohort,
 #' and the result is rounded to the nearest integer, so `B` stays integer and
-#' each applied row's `removedB` is exactly the change in the stored `B`
-#' (e.g. `B = 10` and two events of 0.14: 10, 9, 8). If `B` is double,
-#' nothing is rounded.
+#' each applied row's `removedB` is exactly the change in the stored `B`.
+#' The applied row's `severity` is then the fraction actually removed by that
+#' event, `removedB` divided by the cohort's `B` before it (e.g. `B = 10` and
+#' two events of 0.14: `B` 10, 9, 8; severities 0.1 and 1/9). A hit on a
+#' surviving cohort that removes nothing after rounding (e.g. `B = 3` and
+#' 0.15) gives no applied row and changes nothing; a removed cohort keeps
+#' severity 1. If `B` is double, nothing is rounded and `severity` is the
+#' stepped severity.
 #'
 #' `cohortData` may have any extra columns, including `pixelIndex`; they are
 #' kept as cohort attributes and do not affect which pixels are hit (events
@@ -77,7 +93,9 @@
 #'   [mergeIdenticalPixelGroups()] (default `columns`, i.e. the whole cohort
 #'   state), so a changed pixel joins an existing group with the same cohorts.
 #'   If `FALSE`, new groups are never merged with existing ones.
-#' @return A list with `cohortData` (a new `data.table`), `pixelGroupMap` (a
+#' @return A list with `cohortData` (a new `data.table`; a `data.frame` input
+#'   comes back as a `data.table`, also in a call that changes nothing),
+#'   `pixelGroupMap` (a
 #'   `SpatRaster` with the same geometry as the input) and `applied` (a
 #'   `data.table` with the columns and classes of
 #'   `disturbanceTableColumns("applied")`, one row per event row and cohort
@@ -150,9 +168,15 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
   if (!nrow(ev)) return(noChange())
 
   ## ---- expand the event pixels to pixel x cohort ---------------------------
-  pgVals <- as.integer(terra::values(pixelGroupMap, mat = FALSE))
-  data.table::set(ev, j = ".pg", value = pgVals[ev$pixelIndex])
-  idxEv <- which(!is.na(ev$.pg) & ev$.pg != 0L)
+  # Raw map values are never coerced: a cell is a pixel group only if its value
+  # equals a positive whole-number cohortData pixelGroup (compared by match(),
+  # so 1.8 or 2147483650 never match). Other cells are unmatched and keep
+  # their value and storage type.
+  pgRaw <- terra::values(pixelGroupMap, mat = FALSE)
+  cdPG <- cohortData$pixelGroup
+  upg <- unique(cdPG[!is.na(cdPG) & cdPG >= 1 & cdPG == round(cdPG)])
+  data.table::set(ev, j = ".pg", value = upg[match(pgRaw[ev$pixelIndex], upg)])
+  idxEv <- which(!is.na(ev$.pg))
   ev <- ev[idxEv]
   if (!nrow(ev)) return(noChange())
   px <- unique(ev[, list(.dtPix = pixelIndex, pixelGroup = .pg)])
@@ -194,7 +218,8 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
     b0 <- curB[cid]
     prov <- b0 * (1 - hits$.s[i])
     b1 <- if (intB) round(prov) else prov
-    kl <- prov < minB | b1 < minB
+    # a cohort left with no biomass is removed even when minB = 0
+    kl <- prov < minB | b1 < minB | b1 <= 0
     b1[kl] <- 0
     Bbefore[i] <- b0
     Bafter[i] <- b1
@@ -206,9 +231,19 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
   data.table::set(hits, j = ".Bbefore", value = Bbefore)
   data.table::set(hits, j = ".Bafter", value = Bafter)
   data.table::set(hits, j = ".kill", value = kill)
+  data.table::set(hits, j = ".removed", value = Bbefore - Bafter)
+  # Integer B: a surviving cohort's severity is the fraction actually removed
+  # by the rounded change, and a hit that removed nothing is not a hit. Double
+  # B keeps the stepped severity. A removed cohort has severity 1.
+  if (intB) {
+    noop <- !kill & !is.na(Bbefore) & hits$.removed == 0
+    keep <- keep & !noop
+    data.table::set(hits, j = ".s", value = ifelse(kill | !keep, hits$.s,
+                                                   hits$.removed / Bbefore))
+  }
   hits <- hits[keep]
+  if (!nrow(hits)) return(noChange())
   hits[(.kill), .s := 1]
-  hits[, .removed := .Bbefore - .Bafter]
 
   ## ---- applied rows ----------------------------------------------------------
   plannedCols <- names(disturbanceTableColumns("planned"))
@@ -235,7 +270,7 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
   idxAlive <- which(alive[cdCh$.dtCid])
   cdCh <- cdCh[idxAlive]
 
-  newVals <- pgVals
+  newVals <- pgRaw
   newVals[changedPix] <- 0L
   if (nrow(cdCh)) {
     # Pixels share a new group only if their whole cohort state is identical:
@@ -252,8 +287,22 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
     cdCh <- cdCh[ord]
     gp <- data.table::as.data.table(c(list(pixelIndex = cdCh$.dtPix),
                                       lapply(codes, function(cc) cc[ord])))
-    maxPG <- max(c(cohortData$pixelGroup, pgVals), na.rm = TRUE)
-    data.table::set(cdCh, j = "pixelGroup", value = .generatePixelGroups(gp, maxPG, gpNames))
+    # New groups are numbered above every existing group that could collide:
+    # cohortData groups and whole-number map values in the integer range
+    # (fractional values or values beyond the integer range cannot equal a new
+    # integer group). Numbered from 1 first so the range is checked before
+    # any number is made.
+    inRange <- !is.na(pgRaw) & pgRaw >= 1 & pgRaw <= .Machine$integer.max &
+      pgRaw == round(pgRaw)
+    maxPG <- max(c(0, upg, pgRaw[inRange]))
+    newPG <- .generatePixelGroups(gp, 0L, gpNames)
+    nNew <- max(newPG)
+    if (maxPG + nNew > .Machine$integer.max)
+      stop("new pixel groups would exceed the integer range: the largest existing ",
+           "pixel group is ", format(maxPG, scientific = FALSE), " and ", nNew,
+           " new group(s) are needed (.Machine$integer.max is ",
+           .Machine$integer.max, ")", call. = FALSE)
+    data.table::set(cdCh, j = "pixelGroup", value = newPG + as.integer(maxPG))
     pixPG <- unique(cdCh[, list(.dtPix, pixelGroup)])
     newVals[pixPG$.dtPix] <- pixPG$pixelGroup
     firstPix <- cdCh[, list(.dtPix = .dtPix[1L]), by = "pixelGroup"]
@@ -264,7 +313,7 @@ applyDisturbanceEvents <- function(cohortData, pixelGroupMap, events, currentTim
     newRows <- cohortData[0L]
   }
 
-  oldPG <- unique(pgVals[changedPix])
+  oldPG <- unique(pgRaw[changedPix])
   gone <- oldPG[!oldPG %in% newVals]
   keepOld <- which(!cohortData$pixelGroup %in% gone)
   outCD <- data.table::rbindlist(list(cohortData[keepOld], newRows), use.names = TRUE)
