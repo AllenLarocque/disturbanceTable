@@ -2,4 +2,7 @@
 
 export(disturbanceTableColumns)
 export(newDisturbanceTable)
+export(regenPrescriptionsColumns)
+export(validateDisturbanceTable)
+export(validateRegenPrescriptions)
 import(data.table)
