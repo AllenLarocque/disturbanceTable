@@ -7,6 +7,7 @@ NULL
 # Columns used with data.table non-standard evaluation.
 utils::globalVariables(c(
   ".", ".age", ".amax", ".amin", ".B0", ".Bafter", ".Bbefore", ".cid", ".dtCid", ".dtPix",
-  ".eid", ".kill", ".pg", ".pix", ".rank", ".removed", ".s", ".sp", ".spc",
-  "ageMax", "ageMin", "pixelGroup", "pixelIndex", "severity", "speciesCode"
+  ".eid", ".kill", ".N", ".pg", ".pix", ".rank", ".removed", ".s", ".sev", ".sp", ".spc", ".type",
+  "ageMax", "ageMin", "disturbance_order", "pixelGroup", "pixelIndex", "removedB", "severity",
+  "speciesCode", "type"
 ))

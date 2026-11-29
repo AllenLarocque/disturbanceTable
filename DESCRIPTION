@@ -11,7 +11,8 @@ Depends: R (>= 4.3)
 Imports: data.table, terra, LandR
 Remotes: PredictiveEcology/LandR@development,
     camillegiuliano/disturbanceMgmt
-Suggests: disturbanceMgmt, testthat (>= 3.0.0)
+Suggests: DBI, disturbanceMgmt, reproducible, RSQLite, testthat (>= 3.0.0)
 Config/testthat/edition: 3
+LazyData: true
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.1.1

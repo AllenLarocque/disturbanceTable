@@ -28,3 +28,18 @@ plannedRows <- function(...) {
   }
   dt
 }
+
+# A valid applied disturbance table; any column can be overridden through `...`.
+appliedRows <- function(...) {
+  dt <- data.table::data.table(year = 1L, pixelIndex = 1L, speciesCode = "Pinu_con",
+    ageMin = NA_integer_, ageMax = NA_integer_, severity = 0.3, severityBasis = "biomass",
+    type = "thinning", source = "test", stage = "applied", prescription = NA_character_,
+    age = 60L, removedB = 1800)
+  args <- list(...)
+  if (length(args)) {
+    n <- max(lengths(args), nrow(dt))
+    dt <- dt[rep(1L, n)]
+    dt[, names(args) := args]
+  }
+  dt
+}
