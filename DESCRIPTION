@@ -9,8 +9,9 @@ License: GPL-3
 Encoding: UTF-8
 Depends: R (>= 4.3)
 Imports: data.table, terra, LandR
-Remotes: PredictiveEcology/LandR@development
-Suggests: testthat (>= 3.0.0)
+Remotes: PredictiveEcology/LandR@development,
+    camillegiuliano/disturbanceMgmt
+Suggests: disturbanceMgmt, testthat (>= 3.0.0)
 Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.1.1
