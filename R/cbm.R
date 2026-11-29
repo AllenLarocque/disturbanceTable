@@ -103,8 +103,8 @@
 #'   is `wildfire`, the 100 % bin is "Wildfire" (1).
 #'
 #' @param type Character vector of disturbance table types.
-#' @param severity Numeric vector of severities in `[0, 1]`.
-#'   `type` and `severity` are recycled to a common length; one of them must
+#' @param severity Numeric vector of severities in `[0, 1]`; other non-missing
+#'   values are an error. `type` and `severity` are recycled to a common length; one of them must
 #'   have length 1 if their lengths differ.
 #' @return An integer vector of CBM `disturbance_type_id`s.
 #' @examples
@@ -121,6 +121,7 @@ cbmDisturbanceTypeID <- function(type, severity) {
     stop("type and severity must have the same length, or length 1", call. = FALSE)
   type <- rep_len(as.character(type), n)
   severity <- rep_len(as.numeric(severity), n)
+  .stopBad("severity must be in [0, 1]", !is.na(severity) & (severity < 0 | severity > 1))
   i <- .cbmLookupRow(type, severity)
   if (anyNA(i)) .warnNoCBMType(type[is.na(i)], severity[is.na(i)])
   disturbanceTable::cbmTypeLookup$disturbance_type_id[i]
@@ -146,6 +147,15 @@ cbmDisturbanceTypeID <- function(type, severity) {
 #' 3. Rows are sorted by `year`, `pixelIndex`, `speciesCode` and `age`
 #'    (ascending, `NA` last), and `disturbance_order` counts `startOrder`,
 #'    `startOrder + 1`, ... in that order within each `pixelIndex` and `year`.
+#'
+#' @section Precondition:
+#' The output keeps one row per cohort. In the current
+#' `PredictiveEcology/LandRCBM_split3pools` path, disturbed cohorts in a pixel
+#' share one growth-curve classifier, so each partial (non-stand-replacing)
+#' row would apply to all of them. The output is therefore correct for that
+#' path only when each pixel and year has at most one partial row. When any
+#' pixel and year has more than one, one warning gives how many pixel-years
+#' are affected; the rows are still returned.
 #'
 #' @param applied An applied disturbance table (see
 #'   [validateDisturbanceTable()]); every row must have `stage == "applied"`.
@@ -193,5 +203,16 @@ toCBMDisturbanceEvents <- function(applied, startOrder = 0L) {
            " events in one pixel and year is more than .Machine$integer.max", call. = FALSE)
   }
   ev[, disturbance_order := startOrder + (seq_len(.N) - 1L), by = c("year", "pixelIndex")]
+  # pixel-years with more than one partial (below 100 %) row
+  partial <- round(stepSeverity(ev$.sev, 0.05) * 100) < 100
+  if (any(partial)) {
+    nPart <- ev[partial, list(.n = .N), by = c("year", "pixelIndex")]
+    nMulti <- sum(nPart$.n > 1L)
+    if (nMulti > 0L)
+      warning(nMulti, " pixel-year(s) have more than one partial (non-stand-replacing) ",
+              "CBM row. In the current PredictiveEcology/LandRCBM_split3pools path, ",
+              "disturbed cohorts in a pixel share one growth-curve classifier, so each ",
+              "of these rows would apply to all of them.", call. = FALSE)
+  }
   ev[, .cbmEventColumns, with = FALSE]
 }

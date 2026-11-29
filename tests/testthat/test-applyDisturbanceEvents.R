@@ -321,3 +321,83 @@ test_that("atomic double columns differing in the last bit give different groups
   expect_identical(out$cohortData[pixelGroup == pgv[1], d], 1)
   expect_identical(out$cohortData[pixelGroup == pgv[9], d], x)
 })
+
+# Final review fixes.
+test_that("integer B: applied severity is the fraction actually removed, through the CBM adapter", {
+  L <- landscape(); L$cohortData[3, B := 3L]
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap,
+                                plannedRows(pixelIndex = 9L, severity = 0.15), 1L,
+                                severityStep = 0.05)
+  expect_identical(nrow(out$applied), 0L)
+  expect_identical(out$cohortData, L$cohortData)
+  expect_identical(terra::values(out$pixelGroupMap), terra::values(L$pixelGroupMap))
+  expect_identical(nrow(toCBMDisturbanceEvents(out$applied)), 0L)
+
+  L <- landscape(); L$cohortData[3, B := 10L]
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap,
+                                plannedRows(pixelIndex = c(9L, 9L), severity = 0.14), 1L)
+  expect_equal(out$applied$severity, c(0.1, 1 / 9))
+  expect_equal(out$applied$removedB, c(1, 1))
+  cbm <- toCBMDisturbanceEvents(out$applied)
+  expect_identical(nrow(cbm), 1L)
+  expect_identical(cbm$disturbance_type_id, cbmDisturbanceTypeID("thinning", 0.2))
+
+  # a no-op hit among real ones is dropped; a removed cohort keeps severity 1
+  L <- landscape(); L$cohortData[3, B := 3L]
+  ev <- plannedRows(pixelIndex = c(9L, 9L), severity = c(0.15, 0.9), type = c("thinning", "wildfire"))
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap, ev, 1L)
+  expect_identical(out$applied$type, "wildfire")
+  expect_equal(out$applied$severity, 1)
+  expect_equal(out$applied$removedB, 3)
+})
+test_that("double B: applied severity stays the stepped severity", {
+  L <- landscape(); L$cohortData[, B := as.numeric(B)]; L$cohortData[3, B := 10]
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap,
+                                plannedRows(pixelIndex = c(9L, 9L), severity = 0.14), 1L)
+  expect_identical(out$applied$severity, c(0.14, 0.14))
+})
+test_that("a fully depleted cohort is removed even with minB = 0", {
+  L <- landscape()
+  ev <- plannedRows(pixelIndex = c(9L, 9L), severity = c(1, 0.3), type = c("wildfire", "thinning"))
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap, ev, 1L, minB = 0)
+  expect_identical(terra::values(out$pixelGroupMap, mat = FALSE)[9], 0L)
+  expect_identical(out$applied$type, "wildfire")
+  expect_equal(out$applied$severity, 1)
+  expect_equal(out$applied$removedB, 9000)
+  expect_false(any(out$cohortData$B == 0))
+  # integer B rounded to 0 at minB = 0
+  L <- landscape(); L$cohortData[3, B := 1L]
+  out <- applyDisturbanceEvents(L$cohortData, L$pixelGroupMap,
+                                plannedRows(pixelIndex = 9L, severity = 0.6), 1L, minB = 0)
+  expect_identical(terra::values(out$pixelGroupMap, mat = FALSE)[9], 0L)
+  expect_equal(out$applied$severity, 1)
+  expect_equal(out$applied$removedB, 1)
+})
+test_that("map values that are not cohortData pixel groups are preserved, not coerced", {
+  cd <- data.table::data.table(pixelGroup = 1L, ecoregionGroup = factor("1_01"),
+                               speciesCode = "Pinu_con", age = 60L, B = 6000L)
+  m <- terra::rast(nrows = 1, ncols = 3, vals = c(1, 2147483650, 1))
+  expect_no_warning(out <- applyDisturbanceEvents(cd, m, plannedRows(pixelIndex = 1L), 1L))
+  v <- terra::values(out$pixelGroupMap, mat = FALSE)
+  expect_identical(v[2:3], c(2147483650, 1))
+  expect_false(is.na(v[1]) || v[1] == 1)
+  expect_identical(nrow(out$applied), 1L)
+  expect_true(v[1] %in% out$cohortData$pixelGroup)
+
+  m2 <- terra::rast(nrows = 1, ncols = 3, vals = c(1.8, 1, 0))
+  out2 <- applyDisturbanceEvents(cd, m2, plannedRows(pixelIndex = c(1L, 3L)), 1L)
+  expect_identical(nrow(out2$applied), 0L)
+  expect_identical(terra::values(out2$pixelGroupMap), terra::values(m2))
+  expect_identical(out2$cohortData, cd)
+  # an unmatched fractional cell is kept when another cell changes
+  out3 <- applyDisturbanceEvents(cd, m2, plannedRows(pixelIndex = 2L), 1L)
+  expect_identical(terra::values(out3$pixelGroupMap, mat = FALSE)[c(1, 3)], c(1.8, 0))
+})
+test_that("new pixel groups beyond the integer range stop before returning", {
+  cd <- data.table::data.table(pixelGroup = 1L, ecoregionGroup = factor("1_01"),
+                               speciesCode = "Pinu_con", age = 60L, B = 6000L)
+  m <- terra::rast(nrows = 1, ncols = 3, vals = c(1L, .Machine$integer.max, 1L))
+  for (rg in c(TRUE, FALSE))
+    expect_error(applyDisturbanceEvents(cd, m, plannedRows(pixelIndex = 1L), 1L, regroup = rg),
+                 "integer range")
+})

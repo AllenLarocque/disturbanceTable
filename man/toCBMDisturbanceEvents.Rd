@@ -40,6 +40,17 @@ their number; \code{NA} ids are never emitted.
 \code{startOrder + 1}, ... in that order within each \code{pixelIndex} and \code{year}.
 }
 }
+\section{Precondition}{
+
+The output keeps one row per cohort. In the current
+\code{PredictiveEcology/LandRCBM_split3pools} path, disturbed cohorts in a pixel
+share one growth-curve classifier, so each partial (non-stand-replacing)
+row would apply to all of them. The output is therefore correct for that
+path only when each pixel and year has at most one partial row. When any
+pixel and year has more than one, one warning gives how many pixel-years
+are affected; the rows are still returned.
+}
+
 \examples{
 ap <- data.table::data.table(year = 1L, pixelIndex = c(9L, 9L),
   speciesCode = "Pinu_con", ageMin = NA_integer_, ageMax = NA_integer_,

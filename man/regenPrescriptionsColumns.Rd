@@ -24,7 +24,7 @@ Model-specific columns (for example \code{provenance_LandR}, \code{curveID_WS3})
 allowed in addition.
 }
 \details{
-Rules: \code{prescription} values are non-missing and unique; a row with \code{prescription == "natural"} must exist; \code{regenDelay} is a
+Rules: column names are unique; \code{prescription} values are non-missing and unique; a row with \code{prescription == "natural"} must exist; \code{regenDelay} is a
 non-negative whole number; each \code{speciesMix} element is either empty
 (\code{numeric(0)}, natural regeneration) or a named numeric vector of shares
 that are non-negative and sum to 1 (tolerance 1e-6).

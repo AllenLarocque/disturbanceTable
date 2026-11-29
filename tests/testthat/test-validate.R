@@ -65,3 +65,20 @@ test_that("fix round 2: first invalid row for either reason", {
     data.table::rbindlist(list(planned(), planned()))[, ageMax := c(2^31, 1.5)]),
     "ageMax.*row 1")
 })
+
+test_that("final review: duplicated names, missing year, bad pixelIndex", {
+  expect_error(validateDisturbanceTable(cbind(planned(), severity = 2)), "duplicated.*severity")
+  expect_error(validateDisturbanceTable(planned(year = NA_integer_)), "year.*row 1")
+  expect_error(validateDisturbanceTable(
+    data.table::rbindlist(list(planned(), planned()))[, year := c(1L, NA)]), "year.*row 2")
+  expect_error(validateDisturbanceTable(planned(pixelIndex = NA_integer_)), "pixelIndex.*row 1")
+  expect_error(validateDisturbanceTable(planned(pixelIndex = 0L)), "pixelIndex.*row 1")
+  expect_error(validateDisturbanceTable(planned(pixelIndex = -2L)), "pixelIndex.*row 1")
+  ap <- appliedRows(year = NA_integer_, pixelIndex = 0L)
+  expect_error(toCBMDisturbanceEvents(ap), "year|pixelIndex")
+  expect_silent(validateDisturbanceTable(
+    planned(speciesCode = NA_character_, ageMin = NA_integer_, ageMax = NA_integer_)))
+  rp <- data.table::data.table(prescription = "natural", speciesMix = list(numeric(0)),
+                               regenDelay = 0L)
+  expect_error(validateRegenPrescriptions(cbind(rp, regenDelay = 1L)), "duplicated.*regenDelay")
+})
