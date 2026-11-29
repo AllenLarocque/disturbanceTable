@@ -3,6 +3,7 @@
 export(applyDisturbanceEvents)
 export(combineSeverity)
 export(disturbanceTableColumns)
+export(mergeIdenticalPixelGroups)
 export(newDisturbanceTable)
 export(regenPrescriptionsColumns)
 export(stepSeverity)
