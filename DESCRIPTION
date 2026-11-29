@@ -1,0 +1,18 @@
+Package: disturbanceTable
+Title: Shared Disturbance Event Table and Partial Within-Cohort Disturbance
+Version: 0.1.0
+Authors@R: person("Allen", "Larocque", email = "38874024+AllenLarocque@users.noreply.github.com", role = c("aut", "cre"))
+Description: A shared disturbance-event table (planned and applied rows) for
+    forest models with cohorts, such as LandR, with partial within-cohort
+    disturbance, validators, and adapters to other models.
+License: GPL-3
+Encoding: UTF-8
+Depends: R (>= 4.3)
+Imports: data.table, terra, LandR
+Remotes: PredictiveEcology/LandR@development,
+    camillegiuliano/disturbanceMgmt
+Suggests: DBI, disturbanceMgmt, reproducible, RSQLite, testthat (>= 3.0.0)
+Config/testthat/edition: 3
+LazyData: true
+Roxygen: list(markdown = TRUE)
+Config/roxygen2/version: 8.1.1

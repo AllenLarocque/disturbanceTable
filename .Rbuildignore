@@ -1,0 +1,6 @@
+^LICENSE$
+^README\.md$
+^\.Rproj\.user$
+^.*\.Rproj$
+^\.superpowers$
+^data-raw$
