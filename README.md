@@ -9,6 +9,9 @@ LandR-style forest models (cohorts in pixel groups).
 - `applyDisturbanceEvents()` removes a fraction of the biomass of each matching
   cohort, regroups pixels, and returns the applied rows.
 - `toCBMDisturbanceEvents()` turns applied rows into CBM disturbance events.
+- `recordBurn()` records a fire module's burn map (`rstCurrentBurn`) as applied
+  wildfire rows, so readers of applied rows see the fire. It records only; call
+  it just before the fire-effects step (e.g. `LandR::FireDisturbance()`).
 
 ## Install
 
