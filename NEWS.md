@@ -1,3 +1,12 @@
+# disturbanceTable 0.2.0
+
+* `recordBurn()`: records a fire module's burn map (`rstCurrentBurn`, values
+  above 0 burned) as applied `"wildfire"` rows, one per cohort burned
+  (severity 1, `removedB` the cohort's biomass), appended to an applied table.
+  Record only: the fire's effects on the cohorts stay with the fire-effects
+  step (e.g. `LandR::FireDisturbance()`), so it is called just before that
+  step. Works with both the scfm (1/0/NA) and fireSense (1/NA) burn maps.
+
 # disturbanceTable 0.1.0
 
 First release.
